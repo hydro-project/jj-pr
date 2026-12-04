@@ -285,6 +285,12 @@ pub fn build<'a>(
         for jj_entry in jj_entries.iter() {
             // Skip immutable commits that aren't trunk tip — these are historical/foreign
             // commits (e.g., other people's PRs fetched from origin) that shouldn't produce nodes.
+            //
+            // Note this also skips *our own* PRs whose bookmarks are untracked locally (e.g. created
+            // from another clone): jj's default `immutable_heads()` includes
+            // `untracked_remote_bookmarks()`. Deliberately out of scope — the fix is
+            // `jj bookmark track <name>@<remote>` (see README "Known Limitations" and the
+            // `hydro-untracked-local-*` fixture, where PR #3403 is absent for this reason).
             if jj_entry.immutable && !jj_entry.is_trunk_tip {
                 continue;
             }

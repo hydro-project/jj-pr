@@ -186,4 +186,8 @@ create PR: "my feature" (upstream-org:main ← your-username:my-branch) [draft]
 - **Multi-parent PRs target the default branch** — GitHub PRs can only have a single base branch. If a PR has multiple parents in the DAG, it targets the default branch instead of stacking.
 - **One tracked remote per PR bookmark** — if a bookmark tracks multiple non-git remotes, `jj pr create` will error. Untrack one with `jj bookmark untrack`.
 - **Multiple PRs sharing the same bookmark** — if you have e.g. an open and a closed/merged PR both using the same branch name, only one will be tracked.
+- **Untracked bookmarks are invisible** — jj-pr only manages PRs whose bookmarks are *tracked* locally. A PR you
+  created from another clone shows up here only as an untracked remote bookmark (e.g. `my-branch@origin`), which jj
+  treats as immutable by default and jj-pr skips entirely — even if you've stacked new commits on top of it. To adopt
+  it, run `jj bookmark track my-branch@origin`; it then becomes mutable and appears in `jj pr` like any other PR.
 - Some other things, probably
