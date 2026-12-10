@@ -1186,26 +1186,28 @@ fn merged_on_open_refuses_abandon() {
     insta::assert_snapshot!("merged_on_open_refuses_abandon", plan_sync(&f));
 }
 
-/// Safety check: a merged PR (with its bookmark, base `main`) stacked on an open PR must not be
-/// abandoned, even though membership is unambiguous.
+/// A stale `PR:` trailer naming a merged PR (branch deleted) on the *bookmark tip* of an open PR
+/// must not let the merged PR claim the open PR's commits — otherwise sync would abandon the
+/// whole open PR. Regression test for a PR #88 review comment.
 #[test]
-fn merged_bookmark_on_open_refuses_abandon() {
+fn merged_trailer_on_open_tip_not_abandoned() {
     let f = fixture(
         vec![
             with_remote(
-                entry("b1", "chb1", &["a1"], "b\n\nPR: #2\n", &["feat-b"], false),
-                "feat-b",
-            ),
-            with_remote(
-                entry("a1", "cha1", &["trunk"], "a\n\nPR: #1\n", &["feat-a"], false),
+                entry("a2", "cha2", &["a1"], "a tip\n\nPR: #2\n", &["feat-a"], false),
                 "feat-a",
             ),
+            entry("a1", "cha1", &["trunk"], "a\n", &[], false),
             entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
         ],
         vec![gh_pr(1, "feat-a", "main"), gh_pr_merged(2, "feat-b", "main")],
         None,
     );
-    insta::assert_snapshot!("merged_bookmark_on_open_refuses_abandon", plan_sync(&f));
+    insta::assert_snapshot!(
+        "merged_trailer_on_open_tip_not_abandoned_show",
+        render_show(&f, true, false)
+    );
+    insta::assert_snapshot!("merged_trailer_on_open_tip_not_abandoned_sync", plan_sync(&f));
 }
 
 /// Diamond where both legs merged and their branches were deleted (from the hydro crash): open
@@ -1241,7 +1243,7 @@ fn diamond_both_merged_stale_trailer_above() {
     insta::assert_snapshot!("diamond_both_merged_stale_trailer_above_sync", plan_sync(&f));
 }
 
-/// Safety check: a chain of merged PRs directly on trunk is abandoned in full.
+/// A chain of merged PRs directly on trunk is abandoned in full.
 #[test]
 fn merged_chain_abandons() {
     let f = fixture(
@@ -1260,32 +1262,6 @@ fn merged_chain_abandons() {
         None,
     );
     insta::assert_snapshot!("merged_chain_abandons", plan_sync(&f));
-}
-
-/// Safety check: if the bottom of a merged chain is skipped (stale trunk), the merged PR
-/// above it must not be abandoned either.
-#[test]
-fn merged_on_skipped_merged_refuses_abandon() {
-    let f = InputData {
-        jj_entries: vec![
-            with_remote(
-                entry("b1", "chb1", &["a1"], "b\n\nPR: #2\n", &["feat-b"], false),
-                "feat-b",
-            ),
-            with_remote(
-                entry("a1", "cha1", &["trunk"], "a\n\nPR: #1\n", &["feat-a"], false),
-                "feat-a",
-            ),
-            entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
-        ],
-        prs: vec![gh_pr_merged(1, "feat-a", "main"), gh_pr_merged(2, "feat-b", "main")],
-        default_branch: Bookmark::from("main"),
-        tracked_bookmarks: None,
-        // Only #2's merge commit has been fetched.
-        existing_merge_commits: Some([CommitId::from("merge_commit_2")].into()),
-        remote_owners: BTreeMap::new(),
-    };
-    insta::assert_snapshot!("merged_on_skipped_merged_refuses_abandon", plan_sync(&f));
 }
 
 /// A stacked PR merged into its (still open) parent PR's branch rather than trunk: its

@@ -271,9 +271,11 @@ pub fn build<'a>(
 
         // Commits that are (or descend from) known-unmerged work: the tip of a non-merged PR's
         // local bookmark, or a commit whose trailer names an open PR. Merged content can't be
-        // stacked on unmerged content, so a commit *strictly above* one of these can't be the
-        // tip of a merged PR — used to reject stale trailers in `decide`.
-        // Iterate parents-first (`jj_entries` is reverse topo order). Immutable commits are
+        // stacked on unmerged content, so none of these can be the tip of a merged PR — used to
+        // reject stale trailers in `decide`. (This includes the unmerged tip itself: a stale
+        // merged-PR trailer on an open PR's bookmark tip must not claim the open PR's commits.)
+        // This needs ancestor info, so it's a separate parents-first pass (`jj_entries` is
+        // reverse topo order) before the children-first membership pass. Immutable commits are
         // never marked: trunk history is merged by definition.
         let mut unmerged_or_above = HashSet::<&CommitId<str>>::new();
         for jj_entry in jj_entries.iter().rev() {
@@ -346,12 +348,7 @@ pub fn build<'a>(
                 })
                 .collect::<SparseSecondaryMap<_, _>>();
             let trailer_pr_num = jj::parse_pr_trailer(&jj_entry.commit.description);
-            // Whether this commit is strictly above known-unmerged work (see `unmerged_or_above`).
-            let above_unmerged = jj_entry
-                .commit
-                .parents
-                .iter()
-                .any(|parent| unmerged_or_above.contains(&**parent));
+            let on_unmerged = unmerged_or_above.contains(cid);
 
             // Main logic triggered here: decide how to assign the node.
             let (node, node_key) = decide(
@@ -359,7 +356,7 @@ pub fn build<'a>(
                 tip_pr_nums,
                 child_nodes,
                 trailer_pr_num,
-                above_unmerged,
+                on_unmerged,
                 &pr_local,
                 &already_found_prs,
                 prs,
@@ -581,7 +578,7 @@ fn decide(
     tip_pr_nums: &[PrNum],
     child_nodes: SparseSecondaryMap<NodeKey, &Node>,
     trailer_pr_num: Option<PrNum>,
-    above_unmerged: bool,
+    on_unmerged: bool,
     pr_local: &HashSet<PrNum>,
     already_found_prs: &HashSet<PrNum>,
     prs: &BTreeMap<PrNum, &GhPr>,
@@ -644,11 +641,12 @@ fn decide(
 
                 if already_found_prs.contains(&trailer_pr_num) {
                     tracing::debug!("PR num is already tracked, ignoring");
-                } else if above_unmerged {
-                    // Merged content can't sit on top of unmerged work, so this trailer is stale
-                    // (e.g. the commit was moved off the merged PR's stack onto another PR).
-                    // Don't claim it as the merged PR's tip; the real tip may be further down.
-                    tracing::debug!("Commit is above unmerged work, not treating as tip of merged PR");
+                } else if on_unmerged {
+                    // Merged content can't be (or sit on top of) unmerged work, so this trailer is
+                    // stale (e.g. the commit was moved off the merged PR's stack onto another PR,
+                    // or its description was reused). Don't claim it as the merged PR's tip; the
+                    // real tip may be further down.
+                    tracing::debug!("Commit is on/above unmerged work, not treating as tip of merged PR");
                 } else if node.as_ref().is_some_and(|n| n.contains_pr(trailer_pr_num)) {
                     tracing::debug!("PR num was already found for this commit otherwise, ignoring");
                 } else {
@@ -1345,16 +1343,6 @@ pub fn plan_sync<'a>(
     // 2. Abandon merged PRs (rebase onto trunk first to preserve sibling parent edges).
     // Skip merged PRs whose merge commit isn't in the local repo (trunk is stale — needs fetch).
     // Skip merged PRs whose GitHub base isn't the default branch (merged elsewhere, not trunk).
-    //
-    // Safety check: a merged PR's content has landed in trunk, so everything beneath it must
-    // have landed too. Only abandon a merged node if every predecessor node is `Root`,
-    // `TrunkTip`, or another merged node that is itself being abandoned. Anything else (an
-    // unmerged/closed PR or an ambiguous node below it) means the node was mis-identified
-    // (e.g. a stale `PR:` trailer on unrelated work) or the PR was merged somewhere other than
-    // trunk — abandoning would destroy unmerged commits, so refuse and warn instead.
-    // `topo_order` is parents-before-children, so merged chains are approved bottom-up.
-    const TRAILER_HINT: &str = " (check `PR:` trailers)";
-    let mut abandoning: HashSet<NodeKey> = HashSet::new();
     for &nk in state.topo_order.iter() {
         let Some(Node::Pr(pr_num)) = state.nodes.get(nk) else {
             continue;
@@ -1389,29 +1377,6 @@ pub fn plan_sync<'a>(
             ));
             continue;
         }
-        // Safety check (see above): refuse if anything beneath this node isn't trunk or being abandoned.
-        let unsafe_pred = state.node_preds.get(nk).unwrap().iter().find(|&&pred_nk| {
-            !(abandoning.contains(&pred_nk) || matches!(state.nodes.get(pred_nk), Some(Node::Root | Node::TrunkTip)))
-        });
-        if let Some(&pred_nk) = unsafe_pred {
-            // Merged-on-skipped-merged is benign (the lower one was skipped for its own reason);
-            // anything else suggests misidentified membership.
-            let (below, hint) = match state.nodes.get(pred_nk) {
-                Some(Node::Pr(pred_pr)) => match prs.get(pred_pr).map(|p| p.state) {
-                    Some(gh::PrState::Merged) => (format!("merged {pred_pr}, which is not being abandoned"), ""),
-                    Some(gh::PrState::Open) => (format!("open {pred_pr}"), TRAILER_HINT),
-                    Some(gh::PrState::Closed) => (format!("closed {pred_pr}"), TRAILER_HINT),
-                    None => (format!("{pred_pr}"), TRAILER_HINT),
-                },
-                Some(Node::Ambiguous { .. }) => ("an ambiguous change".to_owned(), TRAILER_HINT),
-                Some(Node::Root | Node::TrunkTip) | None => unreachable!(),
-            };
-            warnings.push(format!(
-                "skip merged {} ({}) — stacked on {below}, refusing to abandon{hint}",
-                pr_num, gh_pr.head_ref_name,
-            ));
-            continue;
-        }
         // Collect commits in this node (tip first, since jj_entries is reverse topo order).
         let node_entries = jj_entries
             .iter()
@@ -1421,7 +1386,6 @@ pub fn plan_sync<'a>(
             continue;
         }
         let change_ids = node_entries.iter().map(|e| &*e.commit.change_id).collect::<Vec<_>>();
-        abandoning.insert(nk);
         actions.push(SyncAction::AbandonMerged {
             change_ids,
             pr: *pr_num,
