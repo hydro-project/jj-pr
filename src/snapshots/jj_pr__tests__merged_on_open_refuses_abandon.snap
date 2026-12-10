@@ -1,6 +1,6 @@
 ---
 source: src/tests.rs
-assertion_line: 1184
+assertion_line: 1186
 expression: plan_sync(&f)
 ---
-skip merged #2 (feat-b) — stacked on open #1, refusing to abandon (check `PR:` trailers)
+

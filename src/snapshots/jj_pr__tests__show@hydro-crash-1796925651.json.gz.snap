@@ -1,0 +1,21 @@
+---
+source: src/tests.rs
+assertion_line: 153
+expression: "render_show(&f, false, false)"
+input_file: src/fixtures/hydro-crash-1796925651.json.gz
+---
+[33m⚠[0m  [33mambiguous[0m trailers: [1m[36m]8;;https://github.com/hydro-project/hydro/pull/3216PR #3216]8;;[0m
+│  [2m(edit commit description to fix PR: trailer)[0m
+│ [33m⚠[0m  [33mambiguous[0m* trailers: [1m[36m]8;;https://github.com/hydro-project/hydro/pull/3412PR #3412]8;;[0m
+│ │  [2m(edit commit description to fix PR: trailer)[0m
+│ ○    [1m[36m]8;;https://github.com/hydro-project/hydro/pull/3402PR #3402]8;;[0m*  [33mDraft[0m  [1m[35mmingwei/dfir-sync-2[0m
+│ ├─╮  perf(dfir_lang): run statically synchronous pipeline futures with `run_sync` instead of `.await`
+│ │ ○  [1m[36m]8;;https://github.com/hydro-project/hydro/pull/3409PR #3409]8;;[0m  [2mMerged[0m  [1m[35msandbox-000aac8b-8494-4a04-89db-f46908a5e24f[0m
+├───╯  refactor(hydro_lang): `*_sink_source` returns `NetworkSink` directly; drop `Deploy::network_sink` hook, fix #3408
+│ ○  [1m[36m]8;;https://github.com/hydro-project/hydro/pull/3412PR #3412]8;;[0m  [2mMerged[0m  [1m[35mmingwei/may-pend[0m
+├─╯  feat(dfir_lang): operators report whether their generated code may pend, computed during codegen
+│ ○  [1m[36m]8;;https://github.com/hydro-project/hydro/pull/3216PR #3216]8;;[0m  [32mReady[0m  [1m[35msandbox-b6b5c420-fb02-4823-9999-1bd08408df41[0m
+├─╯  feat(hydro_lang)!: scripted sim hooks for lossy network channels (`TCP.lossy` / `UDP.lossy`)
+│ [1m[36m◆[0m  [1m[32mtrunk()[0m
+├─╯
+[2m~[0m  [2m(elided revisions)[0m
