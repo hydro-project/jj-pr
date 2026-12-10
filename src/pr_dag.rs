@@ -1291,6 +1291,7 @@ pub fn plan_sync<'a>(
 
     // 2. Abandon merged PRs (rebase onto trunk first to preserve sibling parent edges).
     // Skip merged PRs whose merge commit isn't in the local repo (trunk is stale — needs fetch).
+    // Skip merged PRs whose GitHub base isn't the default branch (merged elsewhere, not trunk).
     //
     // Safety check: a merged PR's content has landed in trunk, so everything beneath it must
     // have landed too. Only abandon a merged node if every predecessor node is `Root`,
@@ -1307,6 +1308,19 @@ pub fn plan_sync<'a>(
         };
         let Some(gh_pr) = prs.get(pr_num) else { continue };
         if gh_pr.state != gh::PrState::Merged {
+            continue;
+        }
+        // Skip PRs merged into a branch other than trunk: their content landed on that branch
+        // (e.g. a stacked PR merged into its parent PR's branch), not necessarily in trunk.
+        // Even if the base branch was later merged into trunk, we can't tell whether that
+        // happened before or after this PR landed on it, so leave it to the user.
+        // Checked before the stale-trunk check: the merge commit lives on the base branch, so
+        // its absence locally says nothing about trunk staleness.
+        if *gh_pr.base_ref_name != *default_branch {
+            warnings.push(format!(
+                "skip merged {} ({}) — merged into `{}`, not `{}`; refusing to abandon (abandon manually if its changes are in trunk)",
+                pr_num, gh_pr.head_ref_name, gh_pr.base_ref_name, default_branch,
+            ));
             continue;
         }
         // Skip if the merge commit isn't in the local repo (trunk is stale — needs fetch).

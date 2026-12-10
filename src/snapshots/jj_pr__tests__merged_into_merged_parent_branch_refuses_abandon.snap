@@ -1,0 +1,7 @@
+---
+source: src/tests.rs
+assertion_line: 1276
+expression: plan_sync(&f)
+---
+skip merged #2 (feat-b) — merged into `feat-a`, not `main`; refusing to abandon (abandon manually if its changes are in trunk)
+abandon merged #1 (delete feat-a)

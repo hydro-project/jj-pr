@@ -1231,6 +1231,51 @@ fn merged_on_skipped_merged_refuses_abandon() {
     insta::assert_snapshot!("merged_on_skipped_merged_refuses_abandon", plan_sync(&f));
 }
 
+/// A stacked PR merged into its (still open) parent PR's branch rather than trunk: its
+/// content is not in trunk, so it must not be abandoned.
+#[test]
+fn merged_into_open_parent_branch_refuses_abandon() {
+    let f = fixture(
+        vec![
+            with_remote(
+                entry("b1", "chb1", &["a1"], "b\n\nPR: #2\n", &["feat-b"], false),
+                "feat-b",
+            ),
+            with_remote(
+                entry("a1", "cha1", &["trunk"], "a\n\nPR: #1\n", &["feat-a"], false),
+                "feat-a",
+            ),
+            entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
+        ],
+        vec![gh_pr(1, "feat-a", "main"), gh_pr_merged(2, "feat-b", "feat-a")],
+        None,
+    );
+    insta::assert_snapshot!("merged_into_open_parent_branch_refuses_abandon", plan_sync(&f));
+}
+
+/// Stacked PR #2 merged into #1's branch, and #1 merged into trunk. #1 is abandoned as usual,
+/// but #2 is skipped: we can't tell whether it landed on `feat-a` before or after `feat-a`
+/// was merged into trunk.
+#[test]
+fn merged_into_merged_parent_branch_refuses_abandon() {
+    let f = fixture(
+        vec![
+            with_remote(
+                entry("b1", "chb1", &["a1"], "b\n\nPR: #2\n", &["feat-b"], false),
+                "feat-b",
+            ),
+            with_remote(
+                entry("a1", "cha1", &["trunk"], "a\n\nPR: #1\n", &["feat-a"], false),
+                "feat-a",
+            ),
+            entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
+        ],
+        vec![gh_pr_merged(1, "feat-a", "main"), gh_pr_merged(2, "feat-b", "feat-a")],
+        None,
+    );
+    insta::assert_snapshot!("merged_into_merged_parent_branch_refuses_abandon", plan_sync(&f));
+}
+
 #[test]
 fn closed_pr_hidden_by_default() {
     // Closed leaf PR #2 should be hidden; open PR #1 stays visible.
