@@ -1,0 +1,9 @@
+---
+source: src/tests.rs
+assertion_line: 1241
+expression: plan_sync(&f)
+---
+abandon merged #2 (feat-b already deleted)
+abandon merged #1 (feat-a already deleted)
+simplify redundant parent edges of merge commits (if any)
+push: #3 (feat-c)

@@ -1,0 +1,10 @@
+---
+source: src/tests.rs
+assertion_line: 157
+expression: plan_sync(&f)
+input_file: src/fixtures/hydro-crash-1796925651.json.gz
+---
+abandon merged #3412 (mingwei/may-pend already deleted)
+abandon merged #3409 (sandbox-000aac8b-8494-4a04-89db-f46908a5e24f already deleted)
+simplify redundant parent edges of merge commits (if any)
+push: #3402 (mingwei/dfir-sync-2)

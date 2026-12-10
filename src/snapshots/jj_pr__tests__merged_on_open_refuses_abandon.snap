@@ -1,0 +1,6 @@
+---
+source: src/tests.rs
+assertion_line: 1186
+expression: plan_sync(&f)
+---
+
