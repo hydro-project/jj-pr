@@ -1,0 +1,7 @@
+---
+source: src/tests.rs
+assertion_line: 1231
+expression: plan_sync(&f)
+---
+skip merged #1 (feat-a) — trunk stale, run `jj git fetch`
+skip merged #2 (feat-b) — stacked on merged #1, which is not being abandoned, refusing to abandon

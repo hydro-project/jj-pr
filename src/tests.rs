@@ -1164,6 +1164,73 @@ fn stale_trunk_skips_abandon() {
     insta::assert_snapshot!("stale_trunk_skips_abandon", plan_sync(&f));
 }
 
+/// Safety check: a merged PR identified only by a `PR:` trailer (branch deleted) that sits on
+/// top of an *open* PR must not be abandoned — merged content can't be stacked on unmerged
+/// content, so the commit is likely unrelated work with a stale trailer.
+#[test]
+fn merged_on_open_refuses_abandon() {
+    let f = fixture(
+        vec![
+            entry("c1", "chc1", &["a1"], "new work\n\nPR: #2\n", &[], false),
+            with_remote(
+                entry("a1", "cha1", &["trunk"], "a\n\nPR: #1\n", &["feat-a"], false),
+                "feat-a",
+            ),
+            entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
+        ],
+        vec![gh_pr(1, "feat-a", "main"), gh_pr_merged(2, "feat-b", "main")],
+        None,
+    );
+    insta::assert_snapshot!("merged_on_open_refuses_abandon", plan_sync(&f));
+}
+
+/// Safety check: a chain of merged PRs directly on trunk is abandoned in full.
+#[test]
+fn merged_chain_abandons() {
+    let f = fixture(
+        vec![
+            with_remote(
+                entry("b1", "chb1", &["a1"], "b\n\nPR: #2\n", &["feat-b"], false),
+                "feat-b",
+            ),
+            with_remote(
+                entry("a1", "cha1", &["trunk"], "a\n\nPR: #1\n", &["feat-a"], false),
+                "feat-a",
+            ),
+            entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
+        ],
+        vec![gh_pr_merged(1, "feat-a", "main"), gh_pr_merged(2, "feat-b", "main")],
+        None,
+    );
+    insta::assert_snapshot!("merged_chain_abandons", plan_sync(&f));
+}
+
+/// Safety check: if the bottom of a merged chain is skipped (stale trunk), the merged PR
+/// above it must not be abandoned either.
+#[test]
+fn merged_on_skipped_merged_refuses_abandon() {
+    let f = InputData {
+        jj_entries: vec![
+            with_remote(
+                entry("b1", "chb1", &["a1"], "b\n\nPR: #2\n", &["feat-b"], false),
+                "feat-b",
+            ),
+            with_remote(
+                entry("a1", "cha1", &["trunk"], "a\n\nPR: #1\n", &["feat-a"], false),
+                "feat-a",
+            ),
+            entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
+        ],
+        prs: vec![gh_pr_merged(1, "feat-a", "main"), gh_pr_merged(2, "feat-b", "main")],
+        default_branch: Bookmark::from("main"),
+        tracked_bookmarks: None,
+        // Only #2's merge commit has been fetched.
+        existing_merge_commits: Some([CommitId::from("merge_commit_2")].into()),
+        remote_owners: BTreeMap::new(),
+    };
+    insta::assert_snapshot!("merged_on_skipped_merged_refuses_abandon", plan_sync(&f));
+}
+
 #[test]
 fn closed_pr_hidden_by_default() {
     // Closed leaf PR #2 should be hidden; open PR #1 stays visible.
