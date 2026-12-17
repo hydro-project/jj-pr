@@ -269,6 +269,37 @@ pub fn build<'a>(
     {
         let _scope = tracing::info_span!("membership").entered();
 
+        // Commits that are (or descend from) known-unmerged work: the tip of a non-merged PR's
+        // local bookmark, or a commit whose trailer names an open PR. Merged content can't be
+        // stacked on unmerged content, so none of these can be the tip of a merged PR — used to
+        // reject stale trailers in `decide`. (This includes the unmerged tip itself: a stale
+        // merged-PR trailer on an open PR's bookmark tip must not claim the open PR's commits.)
+        // This needs ancestor info, so it's a separate parents-first pass (`jj_entries` is
+        // reverse topo order) before the children-first membership pass. Immutable commits are
+        // never marked: trunk history is merged by definition.
+        let mut unmerged_or_above = HashSet::<&CommitId<str>>::new();
+        for jj_entry in jj_entries.iter().rev() {
+            if jj_entry.immutable {
+                continue;
+            }
+            let cid = &*jj_entry.commit.commit_id;
+            let is_unmerged_tip = cid_pr_tip
+                .get(cid)
+                .into_iter()
+                .flatten()
+                .any(|pr_num| prs.get(pr_num).is_some_and(|p| p.state != gh::PrState::Merged));
+            let is_open_trailer = jj::parse_pr_trailer(&jj_entry.commit.description)
+                .and_then(|pr_num| prs.get(&pr_num))
+                .is_some_and(|p| p.state == gh::PrState::Open);
+            let is_above = jj_entry
+                .commit
+                .parents
+                .iter()
+                .any(|parent| unmerged_or_above.contains(&**parent));
+            if is_unmerged_tip || is_open_trailer || is_above {
+                unmerged_or_above.insert(cid);
+            }
+        }
         // Map from each commit to its children (instead of parents).
         let mut cid_children = HashMap::<_, Vec<_>>::new();
         for jj_entry in jj_entries.iter() {
@@ -323,6 +354,7 @@ pub fn build<'a>(
                 })
                 .collect::<SparseSecondaryMap<_, _>>();
             let trailer_pr_num = jj::parse_pr_trailer(&jj_entry.commit.description);
+            let on_unmerged = unmerged_or_above.contains(cid);
 
             // Main logic triggered here: decide how to assign the node.
             let (node, node_key) = decide(
@@ -330,6 +362,7 @@ pub fn build<'a>(
                 tip_pr_nums,
                 child_nodes,
                 trailer_pr_num,
+                on_unmerged,
                 &pr_local,
                 &already_found_prs,
                 prs,
@@ -450,12 +483,12 @@ pub fn build<'a>(
             // will be rebased onto trunk.
             // `needs_base_update`: GitHub base branch doesn't match the DAG.
             // `is_queued`: PR is in GitHub's merge queue (frozen — see below).
-            let (needs_push, needs_rebase, needs_base_update, is_queued) = if let Some(Node::Pr(pr_num)) =
+            let (needs_push, needs_rebase, needs_base_update, is_queued, is_merged) = if let Some(Node::Pr(pr_num)) =
                 repo_state.nodes.get(nk)
             {
                 let gh_pr = prs.get(pr_num).expect("bug: PR node without GH PR data");
                 if gh_pr.state == gh::PrState::Merged {
-                    (false, false, false, false)
+                    (false, false, false, false, true)
                 } else {
                     let push = repo_state.pr_needs_push.contains(pr_num);
                     let rebase = repo_state.node_preds.get(nk).unwrap().iter().any(|&pred_nk| {
@@ -466,11 +499,18 @@ pub fn build<'a>(
                         let expected = repo_state.expected_base(nk, prs, default_branch);
                         gh_pr.base_ref_name != *expected
                     };
-                    (push, rebase, base_update, gh_pr.is_queued())
+                    (push, rebase, base_update, gh_pr.is_queued(), false)
                 }
             } else {
-                (false, false, false, false)
+                (false, false, false, false, false)
             };
+
+            // Merged PRs are never synced (only abandoned, or skipped with a warning), so they
+            // must not inherit sync needs from their predecessors either. Their children don't
+            // lose anything: a merged parent marks them `needs_rebase` directly.
+            if is_merged {
+                continue;
+            }
 
             let inherited = repo_state
                 .node_preds
@@ -535,11 +575,16 @@ pub fn build<'a>(
 /// If the existing node key is `Some`, that key will be used, and possibly updated, in-place.
 /// If the new node value is `Some`, that value will be used (inserted or updated based on key).
 /// Returns `None` if the commit should be skipped.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pure decision function over per-commit and global facts"
+)]
 fn decide(
     is_trunk_tip: bool,
     tip_pr_nums: &[PrNum],
     child_nodes: SparseSecondaryMap<NodeKey, &Node>,
     trailer_pr_num: Option<PrNum>,
+    on_unmerged: bool,
     pr_local: &HashSet<PrNum>,
     already_found_prs: &HashSet<PrNum>,
     prs: &BTreeMap<PrNum, &GhPr>,
@@ -602,6 +647,12 @@ fn decide(
 
                 if already_found_prs.contains(&trailer_pr_num) {
                     tracing::debug!("PR num is already tracked, ignoring");
+                } else if on_unmerged {
+                    // Merged content can't be (or sit on top of) unmerged work, so this trailer is
+                    // stale (e.g. the commit was moved off the merged PR's stack onto another PR,
+                    // or its description was reused). Don't claim it as the merged PR's tip; the
+                    // real tip may be further down.
+                    tracing::debug!("Commit is on/above unmerged work, not treating as tip of merged PR");
                 } else if node.as_ref().is_some_and(|n| n.contains_pr(trailer_pr_num)) {
                     tracing::debug!("PR num was already found for this commit otherwise, ignoring");
                 } else {
@@ -1297,12 +1348,26 @@ pub fn plan_sync<'a>(
 
     // 2. Abandon merged PRs (rebase onto trunk first to preserve sibling parent edges).
     // Skip merged PRs whose merge commit isn't in the local repo (trunk is stale — needs fetch).
+    // Skip merged PRs whose GitHub base isn't the default branch (merged elsewhere, not trunk).
     for &nk in state.topo_order.iter() {
         let Some(Node::Pr(pr_num)) = state.nodes.get(nk) else {
             continue;
         };
         let Some(gh_pr) = prs.get(pr_num) else { continue };
         if gh_pr.state != gh::PrState::Merged {
+            continue;
+        }
+        // Skip PRs merged into a branch other than trunk: their content landed on that branch
+        // (e.g. a stacked PR merged into its parent PR's branch), not necessarily in trunk.
+        // Even if the base branch was later merged into trunk, we can't tell whether that
+        // happened before or after this PR landed on it, so leave it to the user.
+        // Checked before the stale-trunk check: the merge commit lives on the base branch, so
+        // its absence locally says nothing about trunk staleness.
+        if *gh_pr.base_ref_name != *default_branch {
+            warnings.push(format!(
+                "skip merged {} ({}) — merged into `{}`, not `{}`; refusing to abandon (abandon manually if its changes are in trunk)",
+                pr_num, gh_pr.head_ref_name, gh_pr.base_ref_name, default_branch,
+            ));
             continue;
         }
         // Skip if the merge commit isn't in the local repo (trunk is stale — needs fetch).
