@@ -1,0 +1,7 @@
+---
+source: src/tests.rs
+expression: plan_sync(&f)
+input_file: src/fixtures/hydro-user-remote-pr-1797537421406.json.gz
+---
+push to konstde00: #3388 (fix/3326-sim-fold-init-once)
+push to origin: #3431 (mingwei/cargo-lints)

@@ -114,17 +114,19 @@ jj pr sync
 
 This first fetches from all GitHub remotes (skip with `--no-fetch`), then stamps missing trailers, rebases children of
 merged PRs onto `trunk()`, abandons merged commits, pushes affected bookmarks, and updates GitHub base branches.
+Each bookmark is pushed to the remote its PR's head branch lives on — so if you're editing a collaborator's PR from
+their fork (added as a remote, with the bookmark tracked there), it goes back to their fork rather than to `origin`.
 Bookmarks with content-conflicted commits are skipped automatically. You'll be prompted before any changes are applied
 (the fetch runs before the prompt, but is undoable with `jj op undo` like any other jj operation).
 
 ```apl
   stamp #15 trailer on knynvqkoypsy
   stamp #14 trailer on olqtvyvtvzyq
-  push: #15 (my-feature-a)
+  push to origin: #15 (my-feature-a)
 Apply 3 action(s)? [Y/n]
 Stamping PR #15 on knynvqkoypsy
 Stamping PR #14 on olqtvyvtvzyq
-Pushing 1 bookmark(s): my-feature-a
+Pushing 1 bookmark(s) to origin: my-feature-a
 ```
 
 ### 5. Create a new PR
