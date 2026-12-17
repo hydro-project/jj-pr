@@ -39,6 +39,10 @@ pub struct RepoState<'a> {
     /// back to the bookmark's single tracked remote. PRs absent from this map are pushed to
     /// jj's default push remote (`git.push` config, usually `origin`).
     pub pr_push_remote: HashMap<PrNum, Remote>,
+    /// PRs whose local bookmark is *not* tracked on their `pr_push_remote` (e.g. a
+    /// collaborator's PR whose bookmark is only tracked on `origin`). `jj git push` would
+    /// refuse to create a new remote bookmark there, so `sync` skips these with a warning.
+    pub pr_push_remote_untracked: HashSet<PrNum>,
     /// Nodes that have any pending sync action (push, rebase, base update), including
     /// transitive descendants of nodes that need rebase.
     /// Value: `true` = propagates to children (push/rebase), `false` = local only (base mismatch).
@@ -255,20 +259,12 @@ pub fn build<'a>(
                 let remote = *remotes.first().unwrap();
                 // The PR's head branch lives on this remote (e.g. a collaborator's fork), so that
                 // is where `sync` must push — pushing to the default remote would try to create
-                // a new, unrelated branch there.
+                // a new, unrelated branch there. If the bookmark isn't tracked on that remote,
+                // `jj git push` would refuse too; record it so `plan_sync` can skip with a hint.
                 if let Some(tracked) = tracked_bookmarks.and_then(|tb| tb.get(bookmark))
-                    && !tracked.iter().any(|r| **r == *remote)
+                    && !tracked.contains(remote)
                 {
-                    tracing::warn!(
-                        "{} ({}) is on remote {:?} but the bookmark is only tracked on {:?}; \
-                        run `jj bookmark track {}@{}` so it can be pushed.",
-                        gh_pr.number,
-                        bookmark,
-                        remote,
-                        tracked,
-                        bookmark,
-                        remote,
-                    );
+                    repo_state.pr_push_remote_untracked.insert(gh_pr.number);
                 }
                 repo_state.pr_push_remote.insert(gh_pr.number, remote.to_owned());
                 let remote_target = remote_targets.get(&(bookmark, remote));
@@ -279,9 +275,10 @@ pub fn build<'a>(
                 // head_repo_owner not available or not in owner_to_remotes (legacy fixtures).
                 // Push to the bookmark's single tracked remote, if known.
                 if let Some(tracked) = tracked_bookmarks.and_then(|tb| tb.get(bookmark))
-                    && let [remote] = tracked.iter().collect::<Vec<_>>().as_slice()
+                    && tracked.len() == 1
+                    && let Some(remote) = tracked.first()
                 {
-                    repo_state.pr_push_remote.insert(gh_pr.number, (*remote).clone());
+                    repo_state.pr_push_remote.insert(gh_pr.number, remote.clone());
                 }
                 // Compare against any non-git remote that has this bookmark.
                 let any_remote_matches_local = remote_targets
@@ -1525,6 +1522,15 @@ pub fn plan_sync<'a>(
                 continue;
             }
             let remote = state.pr_push_remote.get(pr_num).map(|r| &**r);
+            if state.pr_push_remote_untracked.contains(pr_num)
+                && let Some(remote) = remote
+            {
+                warnings.push(format!(
+                    "skip push {} ({}) — not tracked on {}, run `jj bookmark track {}@{}`",
+                    pr_num, gh_pr.head_ref_name, remote, gh_pr.head_ref_name, remote,
+                ));
+                continue;
+            }
             push_by_remote
                 .entry(remote)
                 .or_default()
@@ -1600,7 +1606,12 @@ pub fn plan_sync<'a>(
 }
 
 /// Execute planned sync actions.
+///
+/// A failed push to one remote (e.g. no write access to a collaborator's fork) does not
+/// abort the remaining actions: the other remotes are still pushed and base branches still
+/// updated, and all push failures are reported together at the end.
 pub fn execute_sync(actions: &[SyncAction<'_>]) -> Result<()> {
+    let mut push_failures = 0usize;
     for action in actions {
         match action {
             SyncAction::StampTrailer { change_id, pr } => {
@@ -1684,7 +1695,10 @@ pub fn execute_sync(actions: &[SyncAction<'_>]) -> Result<()> {
                         .join(", "),
                 );
                 let refs: Vec<&Bookmark<str>> = bookmarks.iter().map(|(_, s)| &**s).collect();
-                jj::git_push_bookmarks(&refs, *remote)?;
+                if let Err(e) = jj::git_push_bookmarks(&refs, *remote) {
+                    eprintln!("{}", crate::style::warn(&format!("{e:#}")));
+                    push_failures += 1;
+                }
             }
             SyncAction::UpdateBase { pr, bookmark, new_base } => {
                 eprintln!(
@@ -1697,7 +1711,12 @@ pub fn execute_sync(actions: &[SyncAction<'_>]) -> Result<()> {
             }
         }
     }
-    Ok(())
+    // Each failure was already printed in full above; just summarize here.
+    match push_failures {
+        0 => Ok(()),
+        1 => anyhow::bail!("1 push failed (see above)"),
+        n => anyhow::bail!("{n} pushes failed (see above)"),
+    }
 }
 
 // --- Create ---
