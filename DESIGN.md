@@ -33,6 +33,7 @@ RepoState:
   topo_order:           [NodeKey]                -- topological order (parents before children)
   commit_node:          Map<CommitId, NodeKey>   -- commit -> owning node
   pr_needs_push:        Set<PrNum>               -- PRs with local != remote bookmark (per-bookmark remote)
+  pr_push_remote:       Map<PrNum, Remote>       -- remote each PR's bookmark is pushed to (absent = jj default)
   node_needs_sync:      Map<NodeKey, bool>       -- nodes needing sync; true = propagates
   bookmarks_blocking:   Set<String>              -- conflicted bookmarks that block sync
 ```
@@ -138,7 +139,7 @@ Skippable with `--no-fetch`. Actions in order:
 1. **Stamp missing trailers** — for commits owned by a PR node whose description lacks the correct `PR: #N` trailer. Uses `change_id` (stable across rewrites) for `jj describe`.
 2. **Rebase children of merged PRs** — `jj rebase -s <bookmark>+ -d trunk()` for each merged PR with children.
 3. **Abandon merged PR commits** — `jj abandon <bookmark>`.
-4. **Push** — single `jj git push --bookmark ...` for all affected bookmarks (Open and Closed, not Merged or in the merge queue — queued PRs are skipped with a warning).
+4. **Push** — one `jj git push --remote <remote> --bookmark ...` per target remote, for all affected bookmarks (Open and Closed, not Merged or in the merge queue — queued PRs are skipped with a warning). Each PR's bookmark is pushed to the remote its head branch lives on (`RepoState::pr_push_remote`, resolved from the PR's `headRepoOwner` via `remote_owners`, falling back to the bookmark's tracked remote) — e.g. a collaborator's PR that you're editing goes to their fork remote, not `origin`.
 5. **Update GitHub base branches** — `gh pr edit --base` for PRs whose base doesn't match the DAG (again skipping queued PRs with a warning).
 
 Blocks if `bookmarks_blocking` is non-empty. Supports `--dry-run` and `[Y/n]` confirmation (skippable with `-y`).

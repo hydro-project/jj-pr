@@ -1,0 +1,6 @@
+---
+source: src/tests.rs
+expression: plan_sync(&f)
+---
+push to collab: #2 (feat-theirs)
+push to origin: #1 (feat-ours)

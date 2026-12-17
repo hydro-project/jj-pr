@@ -451,9 +451,14 @@ pub fn abandon(revset: &Revset) -> Result<()> {
     Ok(())
 }
 
-/// Push multiple bookmarks to the remote in a single command.
-pub fn git_push_bookmarks(bookmarks: &[&Bookmark<str>]) -> Result<()> {
+/// Push multiple bookmarks to a remote in a single command.
+/// `remote` is `None` to use jj's default push remote (`git.push` config).
+pub fn git_push_bookmarks(bookmarks: &[&Bookmark<str>], remote: Option<&Remote<str>>) -> Result<()> {
     let mut args = vec!["git", "push"];
+    if let Some(remote) = remote {
+        args.push("--remote");
+        args.push(remote.as_str());
+    }
     for bm in bookmarks {
         args.push("--bookmark");
         args.push(bm.as_str());
@@ -465,7 +470,8 @@ pub fn git_push_bookmarks(bookmarks: &[&Bookmark<str>]) -> Result<()> {
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("jj git push failed: {stderr}");
+        let remote = remote.map(|r| format!(" --remote {r}")).unwrap_or_default();
+        bail!("jj git push{remote} failed: {stderr}");
     }
     Ok(())
 }

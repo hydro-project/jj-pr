@@ -547,6 +547,49 @@ fn needs_push_tracked_but_no_origin_in_revset() {
 }
 
 #[test]
+fn push_to_pr_head_remote() {
+    // Regression test (see hydro-user-remote-pr fixture): we're editing a collaborator's PR
+    // whose head branch lives on *their* fork, which we have as remote `collab` and track the
+    // bookmark on. Sync must push that bookmark to `collab`, not to the default remote —
+    // `jj git push` refuses to create a new `feat-theirs@origin` bookmark there. Our own PR
+    // still goes to origin, so the plan has one push action per remote.
+    let mut theirs = gh_pr(2, "feat-theirs", "main");
+    theirs.head_repo_owner = Some(Owner::from("collab"));
+    let mut ours = gh_pr(1, "feat-ours", "main");
+    ours.head_repo_owner = Some(Owner::from("us"));
+    let f = InputData {
+        jj_entries: vec![
+            // Their PR, amended locally: `feat-theirs@collab` is outside the revset.
+            with_git_remote(
+                entry("c2", "ch2", &["trunk"], "theirs\n\nPR: #2\n", &["feat-theirs"], false),
+                "feat-theirs",
+            ),
+            with_git_remote(
+                entry("c1", "ch1", &["trunk"], "ours\n\nPR: #1\n", &["feat-ours"], false),
+                "feat-ours",
+            ),
+            entry("trunk", "chtrunk", &[], "trunk\n", &["main"], true),
+        ],
+        prs: vec![ours, theirs],
+        default_branch: Bookmark::from("main"),
+        tracked_bookmarks: Some(
+            [
+                (Bookmark::from("feat-ours"), [REMOTE_ORIGIN.to_owned()].into()),
+                (Bookmark::from("feat-theirs"), [Remote::from("collab")].into()),
+            ]
+            .into(),
+        ),
+        existing_merge_commits: None,
+        remote_owners: [
+            (REMOTE_ORIGIN.to_owned(), Owner::from("us")),
+            (Remote::from("collab"), Owner::from("collab")),
+        ]
+        .into(),
+    };
+    insta::assert_snapshot!("push_to_pr_head_remote", plan_sync(&f));
+}
+
+#[test]
 fn base_mismatch() {
     let f = fixture(
         vec![
